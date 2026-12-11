@@ -1,0 +1,1297 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>3D Smart Home Network System - Live Topology Simulator</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            background-color: #070b14;
+            font-family: 'Inter', sans-serif;
+            color: #e2e8f0;
+            user-select: none;
+        }
+        #canvas-container {
+            position: absolute;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 1;
+        }
+        .glass-panel {
+            background: rgba(13, 20, 36, 0.78);
+            backdrop-filter: blur(14px);
+            -webkit-backdrop-filter: blur(14px);
+            border: 1px solid rgba(148, 163, 184, 0.16);
+            box-shadow: 0 12px 32px -4px rgba(0, 0, 0, 0.6);
+        }
+        .mono {
+            font-family: 'JetBrains Mono', monospace;
+        }
+        /* Floating 3D HTML Labels */
+        .node-label {
+            position: absolute;
+            transform: translate(-50%, -100%);
+            pointer-events: auto;
+            cursor: pointer;
+            padding: 3px 8px;
+            border-radius: 6px;
+            font-size: 11px;
+            font-weight: 600;
+            white-space: nowrap;
+            transition: transform 0.15s ease, box-shadow 0.15s ease, opacity 0.2s ease;
+            background: rgba(9, 14, 26, 0.88);
+            border: 1px solid rgba(255, 255, 255, 0.18);
+            color: #f8fafc;
+            display: flex;
+            align-items: center;
+            gap: 5px;
+            z-index: 5;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.5);
+        }
+        .node-label:hover {
+            transform: translate(-50%, -108%) scale(1.06);
+            z-index: 20;
+        }
+        .node-label.selected {
+            border-color: #38bdf8;
+            box-shadow: 0 0 14px rgba(56, 189, 248, 0.65);
+            transform: translate(-50%, -110%) scale(1.08);
+            z-index: 25;
+        }
+        .dot {
+            width: 7px;
+            height: 7px;
+            border-radius: 50%;
+            display: inline-block;
+        }
+        /* Custom scrollbar */
+        ::-webkit-scrollbar {
+            width: 5px;
+        }
+        ::-webkit-scrollbar-track {
+            background: rgba(15, 23, 42, 0.4);
+        }
+        ::-webkit-scrollbar-thumb {
+            background: rgba(100, 116, 139, 0.5);
+            border-radius: 4px;
+        }
+        @keyframes pulse-border {
+            0%, 100% { border-color: rgba(239, 68, 68, 0.8); box-shadow: 0 0 15px rgba(239, 68, 68, 0.4); }
+            50% { border-color: rgba(239, 68, 68, 0.2); box-shadow: 0 0 4px rgba(239, 68, 68, 0.1); }
+        }
+        .alert-pulse {
+            animation: pulse-border 1.5s infinite;
+        }
+    </style>
+</head>
+<body>
+
+    <!-- 3D WebGL Canvas -->
+    <div id="canvas-container"></div>
+
+    <!-- Floating 3D Labels Container -->
+    <div id="labels-container" class="absolute inset-0 pointer-events-none overflow-hidden z-10"></div>
+
+    <!-- Top Header & Live Telemetry Bar -->
+    <header class="absolute top-3 left-3 right-3 z-30 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+        <!-- Brand / Title -->
+        <div class="glass-panel px-4 py-2.5 rounded-xl pointer-events-auto flex items-center gap-3">
+            <div class="w-9 h-9 rounded-lg bg-cyan-500/20 border border-cyan-400/40 flex items-center justify-center text-cyan-400 font-bold text-lg shadow-inner">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 3v2m6-2v2M9 19v2m6-2v2M5 9H3m2 6H3m18-6h-2m2 6h-2M7 19h10a2 2 0 002-2V7a2 2 0 00-2-2H7a2 2 0 00-2 2v10a2 2 0 002 2zM9 9h6v6H9V9z"/>
+                </svg>
+            </div>
+            <div>
+                <div class="flex items-center gap-2">
+                    <h1 class="text-sm sm:text-base font-bold tracking-tight text-white">Smart Home 3D Network Simulator</h1>
+                    <span class="text-[10px] mono uppercase px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30" id="wan-badge">WAN: ONLINE</span>
+                </div>
+                <p class="text-[11px] text-slate-400 hidden sm:block">Interactive VLAN Segmentation, PoE Backhaul & Thread/Zigbee Local Mesh</p>
+            </div>
+        </div>
+
+        <!-- Camera Presets -->
+        <div class="glass-panel px-2.5 py-1.5 rounded-xl pointer-events-auto flex items-center gap-1 flex-wrap">
+            <span class="text-[11px] text-slate-400 px-2 font-medium hidden md:inline">Camera:</span>
+            <button onclick="setCameraView('overview')" class="cam-btn px-2.5 py-1 rounded-lg text-xs font-medium bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 hover:bg-cyan-500/30 transition">Overview</button>
+            <button onclick="setCameraView('rack')" class="cam-btn px-2.5 py-1 rounded-lg text-xs font-medium text-slate-300 hover:bg-slate-800/80 transition">Network Core</button>
+            <button onclick="setCameraView('living')" class="cam-btn px-2.5 py-1 rounded-lg text-xs font-medium text-slate-300 hover:bg-slate-800/80 transition">Living (5GHz)</button>
+            <button onclick="setCameraView('iot')" class="cam-btn px-2.5 py-1 rounded-lg text-xs font-medium text-slate-300 hover:bg-slate-800/80 transition">Kitchen & IoT</button>
+            <button onclick="setCameraView('bedroom')" class="cam-btn px-2.5 py-1 rounded-lg text-xs font-medium text-slate-300 hover:bg-slate-800/80 transition">Bedroom (Mesh)</button>
+            <button onclick="setCameraView('security')" class="cam-btn px-2.5 py-1 rounded-lg text-xs font-medium text-slate-300 hover:bg-slate-800/80 transition">Porch (PoE)</button>
+        </div>
+
+        <!-- Live Telemetry Counters -->
+        <div class="glass-panel px-3.5 py-2 rounded-xl pointer-events-auto hidden xl:flex items-center gap-4 text-xs">
+            <div>
+                <span class="text-slate-400 block text-[10px]">THROUGHPUT</span>
+                <span class="mono font-bold text-cyan-400" id="stat-throughput">842 Mbps</span>
+            </div>
+            <div class="h-6 w-px bg-slate-700"></div>
+            <div>
+                <span class="text-slate-400 block text-[10px]">ACTIVE PACKETS</span>
+                <span class="mono font-bold text-emerald-400" id="stat-packets">28 p/s</span>
+            </div>
+            <div class="h-6 w-px bg-slate-700"></div>
+            <div>
+                <span class="text-slate-400 block text-[10px]">FIREWALL STATUS</span>
+                <span class="mono font-bold text-amber-400" id="stat-firewall">VLAN ISOLATED</span>
+            </div>
+        </div>
+    </header>
+
+    <!-- Left Panel: Network Layers & Live Simulation Scenarios -->
+    <aside class="
+        absolute left-3 top-20 bottom-3 w-72 sm:w-80 z-30 flex flex-col gap-3 pointer-events-none
+        max-h-[calc(100vh-6rem)]
+    ">
+        <!-- Layer Filters -->
+        <div class="glass-panel p-3.5 rounded-xl pointer-events-auto">
+            <div class="flex items-center justify-between mb-2.5">
+                <h2 class="text-xs font-bold uppercase tracking-wider text-slate-300">Network Protocol Layers</h2>
+                <span class="text-[10px] text-slate-400">Toggle Visibility</span>
+            </div>
+
+            <div class="space-y-2 text-xs">
+                <!-- Primary Wi-Fi -->
+                <label class="flex items-center justify-between p-2 rounded-lg bg-slate-900/60 border border-cyan-500/30 cursor-pointer hover:bg-slate-900 transition">
+                    <div class="flex items-center gap-2.5">
+                        <span class="w-3 h-3 rounded-full bg-cyan-400 shadow-[0_0_8px_#22d3ee]"></span>
+                        <div>
+                            <div class="font-semibold text-white">Primary LAN / Wi-Fi 6E</div>
+                            <div class="text-[10px] text-slate-400">VLAN 10 • 5GHz/6GHz Trusted</div>
+                        </div>
+                    </div>
+                    <input type="checkbox" checked onchange="toggleLayer('wifi5', this.checked)" class="accent-cyan-400 w-4 h-4 rounded cursor-pointer">
+                </label>
+
+                <!-- Dedicated IoT VLAN -->
+                <label class="flex items-center justify-between p-2 rounded-lg bg-slate-900/60 border border-amber-500/30 cursor-pointer hover:bg-slate-900 transition">
+                    <div class="flex items-center gap-2.5">
+                        <span class="w-3 h-3 rounded-full bg-amber-400 shadow-[0_0_8px_#fbbf24]"></span>
+                        <div>
+                            <div class="font-semibold text-white">Isolated IoT VLAN</div>
+                            <div class="text-[10px] text-slate-400">VLAN 20 • 2.4GHz Appliances</div>
+                        </div>
+                    </div>
+                    <input type="checkbox" checked onchange="toggleLayer('iot', this.checked)" class="accent-amber-400 w-4 h-4 rounded cursor-pointer">
+                </label>
+
+                <!-- Thread / Zigbee Mesh -->
+                <label class="flex items-center justify-between p-2 rounded-lg bg-slate-900/60 border border-fuchsia-500/30 cursor-pointer hover:bg-slate-900 transition">
+                    <div class="flex items-center gap-2.5">
+                        <span class="w-3 h-3 rounded-full bg-fuchsia-400 shadow-[0_0_8px_#e879f9]"></span>
+                        <div>
+                            <div class="font-semibold text-white">Thread & Zigbee Mesh</div>
+                            <div class="text-[10px] text-slate-400">Local 802.15.4 • Zero Cloud</div>
+                        </div>
+                    </div>
+                    <input type="checkbox" checked onchange="toggleLayer('mesh', this.checked)" class="accent-fuchsia-400 w-4 h-4 rounded cursor-pointer">
+                </label>
+
+                <!-- Wired PoE / Cat6 -->
+                <label class="flex items-center justify-between p-2 rounded-lg bg-slate-900/60 border border-emerald-500/30 cursor-pointer hover:bg-slate-900 transition">
+                    <div class="flex items-center gap-2.5">
+                        <span class="w-3 h-3 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]"></span>
+                        <div>
+                            <div class="font-semibold text-white">Wired Cat6 / PoE+</div>
+                            <div class="text-[10px] text-slate-400">VLAN 30 • CCTV & AP Backhaul</div>
+                        </div>
+                    </div>
+                    <input type="checkbox" checked onchange="toggleLayer('poe', this.checked)" class="accent-emerald-400 w-4 h-4 rounded cursor-pointer">
+                </label>
+            </div>
+        </div>
+
+        <!-- Live Interactive Scenarios -->
+        <div class="glass-panel p-3.5 rounded-xl pointer-events-auto flex-1 overflow-y-auto flex flex-col justify-between">
+            <div>
+                <h2 class="text-xs font-bold uppercase tracking-wider text-slate-300 mb-1">Live Simulation Scenarios</h2>
+                <p class="text-[11px] text-slate-400 mb-3">Test how the smart home reacts to real-world events in real-time 3D:</p>
+
+                <div class="space-y-2.5">
+                    <!-- Scenario 1: Door Sensor Local Automation -->
+                    <button onclick="triggerDoorAutomation()" class="w-full text-left p-2.5 rounded-xl bg-fuchsia-500/15 hover:bg-fuchsia-500/25 border border-fuchsia-500/40 transition group">
+                        <div class="flex items-center justify-between">
+                            <span class="text-xs font-bold text-fuchsia-300 group-hover:text-fuchsia-200 flex items-center gap-1.5">
+                                <span>⚡</span> Trigger Door Sensor (Mesh)
+                            </span>
+                            <span class="text-[10px] mono px-1.5 py-0.5 rounded bg-fuchsia-500/30 text-fuchsia-200">12ms Local</span>
+                        </div>
+                        <p class="text-[11px] text-slate-300 mt-1 leading-snug">
+                            Opens Bedroom Door &rarr; sends local Thread packet to Hub &rarr; toggles 3D Smart Lights (works even if Internet is OFF!).
+                        </p>
+                    </button>
+
+                    <!-- Scenario 2: Simulate IoT Hack Attempt -->
+                    <button onclick="triggerHackSimulation()" class="w-full text-left p-2.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/40 transition group">
+                        <div class="flex items-center justify-between">
+                            <span class="text-xs font-bold text-rose-300 group-hover:text-rose-200 flex items-center gap-1.5">
+                                <span>🛡️</span> Simulate IoT Hack Attempt
+                            </span>
+                            <span class="text-[10px] mono px-1.5 py-0.5 rounded bg-rose-500/30 text-rose-200">VLAN Block</span>
+                        </div>
+                        <p class="text-[11px] text-slate-300 mt-1 leading-snug">
+                            Compromised Smart Fridge (VLAN 20) tries to breach Personal Laptop (VLAN 10). Watch Firewall drop the packet!
+                        </p>
+                    </button>
+
+                    <!-- Scenario 3: Toggle ISP Internet Outage -->
+                    <button id="btn-wan-outage" onclick="toggleWanOutage()" class="w-full text-left p-2.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 transition group">
+                        <div class="flex items-center justify-between">
+                            <span class="text-xs font-bold text-amber-300 group-hover:text-amber-200 flex items-center gap-1.5" id="wan-btn-title">
+                                <span>🌐</span> Simulate ISP Internet Outage
+                            </span>
+                            <span class="text-[10px] mono px-1.5 py-0.5 rounded bg-amber-500/30 text-amber-200" id="wan-btn-state">Cut WAN</span>
+                        </div>
+                        <p class="text-[11px] text-slate-300 mt-1 leading-snug">
+                            Cuts cloud internet. Cloud streaming stops, proving local Thread/Zigbee & PoE NVR cameras keep running offline.
+                        </p>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Live Event Console Log -->
+            <div class="mt-3 pt-2.5 border-t border-slate-700/60">
+                <div class="flex items-center justify-between mb-1">
+                    <span class="text-[10px] mono uppercase tracking-wider text-slate-400">Live Network Event Log</span>
+                    <span class="w-2 h-2 rounded-full bg-emerald-400 animate-ping"></span>
+                </div>
+                <div id="event-log" class="bg-slate-950/90 border border-slate-800 rounded-lg p-2 h-24 overflow-y-auto mono text-[10px] space-y-1 text-slate-300">
+                    <div class="text-emerald-400">[SYS] UniFi/Gateway Firewall active. VLANs 10, 20, 30 segmented.</div>
+                    <div class="text-cyan-400">[WIFI] Ceiling AP broadcasting 5GHz/6GHz (VLAN 10) & 2.4GHz (VLAN 20).</div>
+                    <div class="text-fuchsia-400">[MESH] Thread Border Router synced with 5 local endpoints.</div>
+                </div>
+            </div>
+        </div>
+    </aside>
+
+    <!-- Right Panel: Interactive Node Inspector -->
+    <aside class="absolute right-3 bottom-3 top-auto sm:top-20 sm:bottom-auto w-72 sm:w-80 z-30 pointer-events-none">
+        <div id="inspector-panel" class="glass-panel p-4 rounded-xl pointer-events-auto transition-all duration-200">
+            <div class="flex items-center justify-between border-b border-slate-700/70 pb-2.5 mb-3">
+                <div class="flex items-center gap-2">
+                    <span id="insp-dot" class="w-3 h-3 rounded-full bg-cyan-400 shadow-[0_0_8px_#22d3ee]"></span>
+                    <h3 id="insp-name" class="font-bold text-sm text-white">Core Firewall & PoE Switch</h3>
+                </div>
+                <span id="insp-vlan" class="mono text-[10px] px-2 py-0.5 rounded bg-cyan-500/20 text-cyan-300 border border-cyan-500/40">ALL VLANs</span>
+            </div>
+
+            <div class="grid grid-cols-2 gap-2 text-xs mb-3">
+                <div class="bg-slate-900/70 p-2 rounded-lg border border-slate-800">
+                    <span class="text-[10px] text-slate-400 block">IP / IDENTIFIER</span>
+                    <span id="insp-ip" class="mono font-semibold text-slate-100 text-[11px]">192.168.1.1</span>
+                </div>
+                <div class="bg-slate-900/70 p-2 rounded-lg border border-slate-800">
+                    <span class="text-[10px] text-slate-400 block">PROTOCOL</span>
+                    <span id="insp-proto" class="mono font-semibold text-cyan-300 text-[11px]">10G Fiber / PoE+</span>
+                </div>
+                <div class="bg-slate-900/70 p-2 rounded-lg border border-slate-800">
+                    <span class="text-[10px] text-slate-400 block">LATENCY / RATE</span>
+                    <span id="insp-speed" class="mono font-semibold text-emerald-400 text-[11px]">0.4 ms / 2.5 Gbps</span>
+                </div>
+                <div class="bg-slate-900/70 p-2 rounded-lg border border-slate-800">
+                    <span class="text-[10px] text-slate-400 block">SECURITY ZONE</span>
+                    <span id="insp-sec" class="mono font-semibold text-amber-300 text-[11px]">Core Gateway</span>
+                </div>
+            </div>
+
+            <p id="insp-desc" class="text-xs text-slate-300 leading-relaxed mb-3">
+                Central router, VLAN firewall, and 8-port PoE+ switch. Powers the Ceiling Wi-Fi AP and CCTV cameras over Cat6 while isolating untrusted 2.4GHz IoT appliances from personal computers.
+            </p>
+
+            <div class="flex items-center justify-between text-[11px] bg-slate-900/90 px-3 py-2 rounded-lg border border-slate-800">
+                <span class="text-slate-400">Room Location:</span>
+                <span id="insp-room" class="font-semibold text-white">Hallway Network Rack</span>
+            </div>
+            <div class="mt-2 text-[10px] text-slate-400 text-center">
+                💡 Click any 3D device or floating tag in the house to inspect
+            </div>
+        </div>
+    </aside>
+
+    <!-- Bottom Center Banner for Active Scenario Notification -->
+    <div id="scenario-toast" class="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 pointer-events-none opacity-0 transition-opacity duration-300">
+        <div id="scenario-toast-inner" class="glass-panel px-4 py-2.5 rounded-full border border-fuchsia-400/50 text-xs font-semibold text-white shadow-2xl flex items-center gap-2">
+            <span id="scenario-toast-icon">⚡</span>
+            <span id="scenario-toast-text">Scenario active</span>
+        </div>
+    </div>
+
+    <script>
+        // ============================================================================
+        // 1. NETWORK TOPOLOGY & DEVICE METADATA
+        // ============================================================================
+        const LAYER_COLORS = {
+            wifi5: 0x22d3ee,   // Cyan: High-Speed 5GHz/6GHz Primary LAN
+            iot:   0xfbbf24,   // Amber: 2.4GHz Isolated IoT VLAN
+            mesh:  0xe879f9,   // Fuchsia/Purple: Thread & Zigbee Local Mesh
+            poe:   0x34d399,   // Emerald: Wired Cat6 PoE Ethernet
+            attack: 0xef4444   // Red: Hack / Intrusion Attempt
+        };
+
+        const DEVICES = {
+            router: {
+                id: 'router',
+                name: 'Core Router & PoE+ Switch',
+                shortLabel: 'Rack: Router/PoE',
+                vlan: 'TRUNK (10/20/30)',
+                ip: '192.168.1.1',
+                proto: 'Cat6a / Firewall',
+                speed: '2.5 Gbps / <1ms',
+                sec: 'mDNS + Firewall',
+                room: 'Network Closet (Center)',
+                layer: 'poe',
+                pos: [0, 3.2, -1.2],
+                desc: 'The heart of the smart home. Separates traffic into VLAN 10 (Trusted), VLAN 20 (IoT), and VLAN 30 (Cameras), and delivers PoE power over single Cat6 cables.'
+            },
+            ap: {
+                id: 'ap',
+                name: 'Ceiling Wi-Fi 7 Access Point',
+                shortLabel: 'Ceiling Wi-Fi AP',
+                vlan: 'VLAN 10 & 20',
+                ip: '192.168.1.2',
+                proto: 'PoE+ Backhaul',
+                speed: '5.8 Gbps PHY',
+                sec: 'Multi-SSID VLAN',
+                room: 'Central Ceiling',
+                layer: 'poe',
+                pos: [0, 5.6, 0.5],
+                desc: 'Hardwired to the PoE switch via Cat6. Broadcasts both the 5GHz/6GHz main Wi-Fi for laptops/TVs and the isolated 2.4GHz IoT Wi-Fi for appliances.'
+            },
+            hub: {
+                id: 'hub',
+                name: 'Local Home Hub (Thread/Zigbee)',
+                shortLabel: 'Matter/Thread Hub',
+                vlan: 'VLAN 10 / 802.15.4',
+                ip: '192.168.10.5',
+                proto: 'Thread + Ethernet',
+                speed: 'Local <10ms',
+                sec: '100% Offline Ready',
+                room: 'Network Closet / Living',
+                layer: 'mesh',
+                pos: [-1.8, 1.5, -1.2],
+                desc: 'Local automation controller & Thread Border Router. Runs door sensors, smart locks, and bedroom lights locally—even if the ISP internet is completely disconnected.'
+            },
+            tv: {
+                id: 'tv',
+                name: '4K Smart OLED TV',
+                shortLabel: '4K Smart TV',
+                vlan: 'VLAN 10 (Primary)',
+                ip: '192.168.10.24',
+                proto: 'Wi-Fi 6 (5GHz)',
+                speed: '420 Mbps / 4ms',
+                sec: 'Trusted LAN',
+                room: 'Living Room (West)',
+                layer: 'wifi5',
+                pos: [-6.8, 2.3, -4.6],
+                desc: 'Streams high-bitrate 4K HDR content on the uncongested 5GHz band so low-speed smart bulbs never slow down video playback.'
+            },
+            laptop: {
+                id: 'laptop',
+                name: 'Workstation Laptop',
+                shortLabel: 'Personal Laptop',
+                vlan: 'VLAN 10 (Primary)',
+                ip: '192.168.10.12',
+                proto: 'Wi-Fi 6E (6GHz)',
+                speed: '1.2 Gbps / 2ms',
+                sec: 'Protected Asset',
+                room: 'Living Room Sofa',
+                layer: 'wifi5',
+                pos: [-5.5, 1.35, -0.5],
+                desc: 'Contains sensitive personal banking and work files. Protected by the router firewall so devices on the IoT VLAN (like the smart fridge) cannot communicate with it.'
+            },
+            fridge: {
+                id: 'fridge',
+                name: 'Smart Refrigerator',
+                shortLabel: 'Smart Fridge (IoT)',
+                vlan: 'VLAN 20 (IoT Only)',
+                ip: '192.168.20.45',
+                proto: 'Wi-Fi 2.4GHz',
+                speed: '24 Mbps / 18ms',
+                sec: 'Isolated (No LAN)',
+                room: 'Kitchen (East)',
+                layer: 'iot',
+                pos: [7.2, 2.2, -3.5],
+                desc: 'Connected to the `[Home_IoT]` 2.4GHz SSID. It can reach the internet for weather/alerts, but firewall rules block it from scanning your personal laptop or NAS.'
+            },
+            thermostat: {
+                id: 'thermostat',
+                name: 'Smart Wall Thermostat',
+                shortLabel: 'Smart Thermostat',
+                vlan: 'VLAN 20 (IoT Only)',
+                ip: '192.168.20.51',
+                proto: 'Wi-Fi 2.4GHz',
+                speed: '12 Mbps / 14ms',
+                sec: 'Isolated + mDNS',
+                room: 'Kitchen / Hall Wall',
+                layer: 'iot',
+                pos: [2.4, 2.8, -1.2],
+                desc: 'Uses mDNS reflector rules so your phone on VLAN 10 can adjust the temperature, while the thermostat itself stays locked inside the IoT VLAN.'
+            },
+            vacuum: {
+                id: 'vacuum',
+                name: 'LiDAR Robot Vacuum',
+                shortLabel: 'Robot Vacuum',
+                vlan: 'VLAN 20 (IoT Only)',
+                ip: '192.168.20.68',
+                proto: 'Wi-Fi 2.4GHz',
+                speed: '18 Mbps / 22ms',
+                sec: 'Isolated (Cloud)',
+                room: 'Kitchen Floor',
+                layer: 'iot',
+                pos: [5.0, 0.35, 0.2],
+                desc: 'Robot vacuums have cameras and LiDAR maps. Keeping them strictly on the 2.4GHz IoT VLAN prevents compromised cloud firmware from snooping on home PCs.'
+            },
+            doorsensor: {
+                id: 'doorsensor',
+                name: 'Contact Door Sensor',
+                shortLabel: 'Door Sensor (Mesh)',
+                vlan: 'Thread Mesh',
+                ip: 'fd00::a1:4402',
+                proto: 'Thread / Zigbee',
+                speed: '250 kbps / 8ms',
+                sec: 'AES-128 Local',
+                room: 'Bedroom Doorway',
+                layer: 'mesh',
+                pos: [-1.6, 2.8, 2.2],
+                desc: 'Ultra-low-power magnetic sensor running on CR2032 battery for 3+ years. Sends instant local mesh triggers to turn on the bedroom lights.'
+            },
+            smartlight: {
+                id: 'smartlight',
+                name: 'Smart Bedroom Lamp (Mesh Router)',
+                shortLabel: 'Smart Lamp (Mesh)',
+                vlan: 'Thread Mesh',
+                ip: 'fd00::a1:8810',
+                proto: 'Thread + Matter',
+                speed: '250 kbps / 6ms',
+                sec: 'Local Mesh Repeater',
+                room: 'Bedroom Nightstand',
+                layer: 'mesh',
+                pos: [-7.0, 1.9, 5.2],
+                desc: 'Mains-powered smart lamp that also acts as a Thread Mesh Repeater, extending coverage to battery sensors without touching Wi-Fi airtime.'
+            },
+            smartlock: {
+                id: 'smartlock',
+                name: 'Smart Deadbolt Lock',
+                shortLabel: 'Smart Lock',
+                vlan: 'Thread Mesh',
+                ip: 'fd00::a1:9001',
+                proto: 'Thread + Matter',
+                speed: '250 kbps / 11ms',
+                sec: 'Encrypted Local',
+                room: 'Front Porch Door',
+                layer: 'mesh',
+                pos: [1.5, 2.1, 6.8],
+                desc: 'Communicates via low-power Thread through the Smart Lamp repeater back to the Local Hub.'
+            },
+            cctv: {
+                id: 'cctv',
+                name: '4K PoE Turret CCTV Camera',
+                shortLabel: 'PoE CCTV Camera',
+                vlan: 'VLAN 30 (No WAN)',
+                ip: '192.168.30.101',
+                proto: 'Cat6 PoE (802.3af)',
+                speed: '100 Mbps / 1ms',
+                sec: 'Internet Blocked',
+                room: 'Front Porch Eaves',
+                layer: 'poe',
+                pos: [6.5, 4.3, 6.8],
+                desc: 'Hardwired with Cat6 Ethernet for both power and 24/7 video recording. Completely blocked from the internet so camera feeds can never leak to external clouds.'
+            },
+            doorbell: {
+                id: 'doorbell',
+                name: 'PoE Smart Video Doorbell',
+                shortLabel: 'PoE Video Doorbell',
+                vlan: 'VLAN 30 (Security)',
+                ip: '192.168.30.102',
+                proto: 'Cat6 PoE',
+                speed: '100 Mbps / 1ms',
+                sec: 'Immune to Jamming',
+                room: 'Front Entrance',
+                layer: 'poe',
+                pos: [3.2, 2.2, 6.95],
+                desc: 'Unlike Wi-Fi doorbells that can be knocked offline by cheap Wi-Fi deauth jammers, this PoE doorbell uses hardwired Ethernet back to the NVR switch.'
+            }
+        };
+
+        // Network Links (From -> To, Layer, RequiresInternet?)
+        const NETWORK_LINKS = [
+            // Wired Cat6 PoE Backhaul
+            { from: 'router', to: 'ap', layer: 'poe', cloudDependent: false },
+            { from: 'router', to: 'hub', layer: 'poe', cloudDependent: false },
+            { from: 'router', to: 'cctv', layer: 'poe', cloudDependent: false },
+            { from: 'router', to: 'doorbell', layer: 'poe', cloudDependent: false },
+
+            // Primary 5GHz / 6GHz Wi-Fi (VLAN 10)
+            { from: 'ap', to: 'tv', layer: 'wifi5', cloudDependent: true },
+            { from: 'ap', to: 'laptop', layer: 'wifi5', cloudDependent: true },
+
+            // Dedicated 2.4GHz IoT Wi-Fi (VLAN 20)
+            { from: 'ap', to: 'fridge', layer: 'iot', cloudDependent: true },
+            { from: 'ap', to: 'thermostat', layer: 'iot', cloudDependent: true },
+            { from: 'ap', to: 'vacuum', layer: 'iot', cloudDependent: true },
+
+            // Local Thread / Zigbee Mesh (Self-healing multi-hop!)
+            { from: 'hub', to: 'doorsensor', layer: 'mesh', cloudDependent: false },
+            { from: 'hub', to: 'smartlight', layer: 'mesh', cloudDependent: false },
+            { from: 'doorsensor', to: 'smartlight', layer: 'mesh', cloudDependent: false },
+            { from: 'smartlight', to: 'smartlock', layer: 'mesh', cloudDependent: false }
+        ];
+
+        // ============================================================================
+        // 2. THREE.JS SCENE INITIALIZATION
+        // ============================================================================
+        let scene, camera, renderer, controls, raycaster, mouse;
+        const deviceMeshes = {};
+        const clickableMeshes = [];
+        const labelElements = {};
+        const layerGroups = {
+            wifi5: new THREE.Group(),
+            iot: new THREE.Group(),
+            mesh: new THREE.Group(),
+            poe: new THREE.Group()
+        };
+        const layerVisibility = { wifi5: true, iot: true, mesh: true, poe: true };
+
+        // Simulation states
+        let wanOnline = true;
+        let bedroomLightOn = false;
+        let bedroomPointLight = null;
+        let bedroomLampBulbMesh = null;
+        let doorPivotGroup = null;
+        let doorOpenAngle = 0;
+        let targetDoorAngle = 0;
+        let selectedDeviceId = 'router';
+        let firewallShieldMesh = null;
+        let apRingMesh = null;
+
+        // Animated packets array
+        const activePackets = [];
+        const specialBursts = [];
+
+        // Camera smooth transition state
+        let cameraTransition = null;
+
+        function initThreeScene() {
+            const container = document.getElementById('canvas-container');
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x070b14);
+            scene.fog = new THREE.FogExp2(0x070b14, 0.016);
+
+            camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.1, 200);
+            camera.position.set(16, 15, 20);
+
+            renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+            renderer.shadowMap.enabled = true;
+            renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+            container.appendChild(renderer.domElement);
+
+            controls = new THREE.OrbitControls(camera, renderer.domElement);
+            controls.enableDamping = true;
+            controls.dampingFactor = 0.06;
+            controls.maxPolarAngle = Math.PI / 2 - 0.04;
+            controls.minDistance = 6;
+            controls.maxDistance = 42;
+            controls.target.set(0, 1.5, 0.5);
+
+            raycaster = new THREE.Raycaster();
+            mouse = new THREE.Vector2();
+
+            // Add protocol layer groups to scene
+            Object.values(layerGroups).forEach(g => scene.add(g));
+
+            setupLights();
+            buildCutawayHouse();
+            buildRoomFurniture();
+            buildSmartDevices();
+            buildNetworkLinksAndPackets();
+
+            // Events
+            window.addEventListener('resize', onWindowResize);
+            renderer.domElement.addEventListener('pointerdown', onCanvasPointerDown);
+
+            // Select default node
+            selectDevice('router');
+        }
+
+        function setupLights() {
+            const ambient = new THREE.AmbientLight(0x94a3b8, 0.65);
+            scene.add(ambient);
+
+            const dirLight = new THREE.DirectionalLight(0xe2e8f0, 0.9);
+            dirLight.position.set(14, 24, 16);
+            dirLight.castShadow = true;
+            dirLight.shadow.mapSize.width = 2048;
+            dirLight.shadow.mapSize.height = 2048;
+            dirLight.shadow.camera.near = 5;
+            dirLight.shadow.camera.far = 55;
+            const d = 14;
+            dirLight.shadow.camera.left = -d;
+            dirLight.shadow.camera.right = d;
+            dirLight.shadow.camera.top = d;
+            dirLight.shadow.camera.bottom = -d;
+            scene.add(dirLight);
+
+            // Subtle colored zone accent lights
+            const livingGlow = new THREE.PointLight(0x22d3ee, 0.5, 10);
+            livingGlow.position.set(-5, 3.5, -2.5);
+            scene.add(livingGlow);
+
+            const kitchenGlow = new THREE.PointLight(0xfbbf24, 0.45, 10);
+            kitchenGlow.position.set(5, 3.5, -2);
+            scene.add(kitchenGlow);
+
+            // Dynamic Smart Bedroom Light (controlled by Door Sensor scenario!)
+            bedroomPointLight = new THREE.PointLight(0xfde047, 0.15, 11);
+            bedroomPointLight.position.set(-5.5, 3.2, 4.5);
+            scene.add(bedroomPointLight);
+        }
+
+        // ============================================================================
+        // 3. BUILD 3D ISOMETRIC CUTAWAY SMART HOME
+        // ============================================================================
+        function buildCutawayHouse() {
+            const houseGroup = new THREE.Group();
+
+            // Cyber Grid Ground
+            const gridHelper = new THREE.GridHelper(44, 44, 0x1e293b, 0x0f172a);
+            gridHelper.position.y = -0.21;
+            scene.add(gridHelper);
+
+            // Main Foundation Base
+            const floorGeo = new THREE.BoxGeometry(18, 0.4, 14);
+            const floorMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.7, metalness: 0.1 });
+            const mainFloor = new THREE.Mesh(floorGeo, floorMat);
+            mainFloor.position.set(0, -0.2, 0);
+            mainFloor.receiveShadow = true;
+            houseGroup.add(mainFloor);
+
+            // Room Floor Zones (Subtle color tints for clarity)
+            const addFloorTile = (w, d, x, z, colorHex) => {
+                const geo = new THREE.PlaneGeometry(w, d);
+                const mat = new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.8, metalness: 0.05 });
+                const mesh = new THREE.Mesh(geo, mat);
+                mesh.rotation.x = -Math.PI / 2;
+                mesh.position.set(x, 0.02, z);
+                mesh.receiveShadow = true;
+                houseGroup.add(mesh);
+            };
+
+            // Living Room (North-West), Kitchen (North-East), Bedroom (South-West), Porch (South-East)
+            addFloorTile(8.6, 6.6, -4.4, -3.4, 0x17253b); // Living Room
+            addFloorTile(8.6, 6.6,  4.4, -3.4, 0x26211d); // Kitchen (IoT Zone)
+            addFloorTile(8.6, 6.6, -4.4,  3.4, 0x241934); // Bedroom (Mesh Zone)
+            addFloorTile(8.6, 6.6,  4.4,  3.4, 0x142924); // Front Entrance / Security Porch
+
+            // Cutaway Walls
+            const wallMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.5 });
+            const glassWallMat = new THREE.MeshStandardMaterial({
+                color: 0x38bdf8,
+                transparent: true,
+                opacity: 0.16,
+                roughness: 0.1
+            });
+
+            const addWall = (w, h, d, x, y, z, mat = wallMat) => {
+                const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+                mesh.position.set(x, y, z);
+                mesh.castShadow = true;
+                mesh.receiveShadow = true;
+                houseGroup.add(mesh);
+                return mesh;
+            };
+
+            const wallH = 4.6;
+            // Back North Wall
+            addWall(18, wallH, 0.3, 0, wallH / 2, -6.85);
+            // West Outer Wall
+            addWall(0.3, wallH, 14, -8.85, wallH / 2, 0);
+            // East Outer Wall (Lower cutaway for clean visibility)
+            addWall(0.3, 2.2, 14, 8.85, 1.1, 0);
+
+            // Interior Center Partition Walls
+            // North-South divider
+            addWall(0.25, wallH, 6.5, 0, wallH / 2, -3.5);
+            // East-West divider
+            addWall(18, 3.6, 0.25, 0, 1.8, 0.1);
+
+            // Bedroom Doorway Pivot (Interactive Door for Sensor Trigger)
+            doorPivotGroup = new THREE.Group();
+            doorPivotGroup.position.set(-1.6, 0, 0.1);
+            const doorMesh = new THREE.Mesh(
+                new THREE.BoxGeometry(1.5, 3.1, 0.12),
+                new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.4 })
+            );
+            doorMesh.position.set(-0.75, 1.55, 0);
+            doorPivotGroup.add(doorMesh);
+            houseGroup.add(doorPivotGroup);
+
+            // Translucent Ceiling Crossbeam holding the Ceiling Wi-Fi AP
+            addWall(5.5, 0.15, 3.5, 0, 5.7, 0.5, glassWallMat);
+
+            // Front Porch Awning for PoE Camera & Doorbell
+            addWall(8.6, 0.25, 1.5, 4.4, 4.5, 6.8);
+            addWall(4.5, 3.2, 0.25, 2.4, 1.6, 6.85);
+
+            scene.add(houseGroup);
+        }
+
+        function buildRoomFurniture() {
+            const furnGroup = new THREE.Group();
+            const darkWood = new THREE.MeshStandardMaterial({ color: 0x3b2f2f, roughness: 0.6 });
+            const fabricMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.8 });
+            const whiteMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.4 });
+            const mattressMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.7 });
+
+            // 1. Living Room Sofa & Coffee Table (West-North)
+            const sofaBase = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.7, 1.6), fabricMat);
+            sofaBase.position.set(-5.2, 0.35, -0.6);
+            sofaBase.castShadow = true;
+            furnGroup.add(sofaBase);
+
+            const sofaBack = new THREE.Mesh(new THREE.BoxGeometry(3.8, 1.3, 0.35), fabricMat);
+            sofaBack.position.set(-5.2, 0.65, 0.05);
+            furnGroup.add(sofaBack);
+
+            const tvStand = new THREE.Mesh(new THREE.BoxGeometry(3.6, 0.8, 0.9), darkWood);
+            tvStand.position.set(-6.2, 0.4, -5.8);
+            furnGroup.add(tvStand);
+
+            // 2. Bedroom Bed & Nightstand (West-South)
+            const bedFrame = new THREE.Mesh(new THREE.BoxGeometry(3.6, 0.6, 4.2), darkWood);
+            bedFrame.position.set(-5.2, 0.3, 4.2);
+            furnGroup.add(bedFrame);
+
+            const mattress = new THREE.Mesh(new THREE.BoxGeometry(3.3, 0.45, 3.8), mattressMat);
+            mattress.position.set(-5.2, 0.7, 4.2);
+            furnGroup.add(mattress);
+
+            const nightstand = new THREE.Mesh(new THREE.BoxGeometry(1.0, 1.1, 1.0), darkWood);
+            nightstand.position.set(-7.5, 0.55, 5.2);
+            furnGroup.add(nightstand);
+
+            // 3. Kitchen Island & Counters (East-North)
+            const counter = new THREE.Mesh(new THREE.BoxGeometry(4.5, 1.4, 1.3), whiteMat);
+            counter.position.set(4.2, 0.7, -5.8);
+            furnGroup.add(counter);
+
+            scene.add(furnGroup);
+        }
+
+        // ============================================================================
+        // 4. BUILD 3D SMART DEVICES & FLOATING HTML TAGS
+        // ============================================================================
+        function buildSmartDevices() {
+            const labelsContainer = document.getElementById('labels-container');
+
+            Object.values(DEVICES).forEach(dev => {
+                const group = new THREE.Group();
+                group.position.set(...dev.pos);
+                group.userData = { deviceId: dev.id };
+
+                const layerColor = LAYER_COLORS[dev.layer];
+                let mainMesh;
+
+                if (dev.id === 'router') {
+                    // Wall-mounted Server Rack with blinking LEDs
+                    const rackGeo = new THREE.BoxGeometry(1.7, 1.3, 0.8);
+                    const rackMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, metalness: 0.6, roughness: 0.3 });
+                    mainMesh = new THREE.Mesh(rackGeo, rackMat);
+
+                    // Glowing Switch Port Strip
+                    const ledStrip = new THREE.Mesh(
+                        new THREE.BoxGeometry(1.4, 0.15, 0.84),
+                        new THREE.MeshBasicMaterial({ color: 0x34d399 })
+                    );
+                    ledStrip.position.set(0, 0.25, 0);
+                    group.add(ledStrip);
+
+                    // Firewall Holographic Shield Ring (pulses during hack simulation)
+                    const shieldGeo = new THREE.RingGeometry(1.1, 1.35, 32);
+                    const shieldMat = new THREE.MeshBasicMaterial({
+                        color: 0x22d3ee,
+                        side: THREE.DoubleSide,
+                        transparent: true,
+                        opacity: 0.35
+                    });
+                    firewallShieldMesh = new THREE.Mesh(shieldGeo, shieldMat);
+                    firewallShieldMesh.rotation.x = Math.PI / 2;
+                    firewallShieldMesh.position.y = -0.5;
+                    group.add(firewallShieldMesh);
+
+                } else if (dev.id === 'ap') {
+                    // Ceiling Wi-Fi Disc Access Point
+                    mainMesh = new THREE.Mesh(
+                        new THREE.CylinderGeometry(0.75, 0.65, 0.18, 32),
+                        new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.2 })
+                    );
+                    apRingMesh = new THREE.Mesh(
+                        new THREE.TorusGeometry(0.45, 0.05, 16, 32),
+                        new THREE.MeshBasicMaterial({ color: 0x22d3ee })
+                    );
+                    apRingMesh.rotation.x = Math.PI / 2;
+                    apRingMesh.position.y = -0.1;
+                    group.add(apRingMesh);
+
+                } else if (dev.id === 'tv') {
+                    // 4K Smart TV Screen
+                    mainMesh = new THREE.Mesh(
+                        new THREE.BoxGeometry(3.4, 1.9, 0.14),
+                        new THREE.MeshStandardMaterial({ color: 0x090d16, emissive: 0x0ea5e9, emissiveIntensity: 0.45 })
+                    );
+                } else if (dev.id === 'laptop') {
+                    // Laptop on Sofa
+                    mainMesh = new THREE.Mesh(
+                        new THREE.BoxGeometry(0.85, 0.55, 0.6),
+                        new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x0284c7, emissiveIntensity: 0.4 })
+                    );
+                } else if (dev.id === 'fridge') {
+                    // Smart Refrigerator
+                    mainMesh = new THREE.Mesh(
+                        new THREE.BoxGeometry(1.6, 3.4, 1.5),
+                        new THREE.MeshStandardMaterial({ color: 0x64748b, metalness: 0.5, roughness: 0.3 })
+                    );
+                    const screen = new THREE.Mesh(
+                        new THREE.BoxGeometry(0.05, 0.9, 0.55),
+                        new THREE.MeshBasicMaterial({ color: 0xfbbf24 })
+                    );
+                    screen.position.set(-0.81, 0.4, 0.25);
+                    group.add(screen);
+
+                } else if (dev.id === 'vacuum') {
+                    // Robot Vacuum Disc
+                    mainMesh = new THREE.Mesh(
+                        new THREE.CylinderGeometry(0.55, 0.55, 0.22, 24),
+                        new THREE.MeshStandardMaterial({ color: 0x1e293b, emissive: 0xf59e0b, emissiveIntensity: 0.35 })
+                    );
+                } else if (dev.id === 'smartlight') {
+                    // Smart Bedroom Lamp
+                    const stand = new THREE.Mesh(
+                        new THREE.CylinderGeometry(0.12, 0.25, 0.6, 16),
+                        new THREE.MeshStandardMaterial({ color: 0x94a3b8 })
+                    );
+                    group.add(stand);
+                    bedroomLampBulbMesh = new THREE.Mesh(
+                        new THREE.SphereGeometry(0.38, 24, 24),
+                        new THREE.MeshStandardMaterial({
+                            color: 0xe879f9,
+                            emissive: 0xe879f9,
+                            emissiveIntensity: 0.6
+                        })
+                    );
+                    bedroomLampBulbMesh.position.y = 0.45;
+                    mainMesh = bedroomLampBulbMesh;
+
+                } else {
+                    // Compact Glowing Sensor / Camera / Hub Node
+                    mainMesh = new THREE.Mesh(
+                        new THREE.BoxGeometry(0.65, 0.65, 0.65),
+                        new THREE.MeshStandardMaterial({
+                            color: layerColor,
+                            emissive: layerColor,
+                            emissiveIntensity: 0.45,
+                            roughness: 0.25
+                        })
+                    );
+                }
+
+                mainMesh.castShadow = true;
+                mainMesh.userData = { deviceId: dev.id };
+                group.add(mainMesh);
+                clickableMeshes.push(mainMesh);
+
+                // Subtle Selection Halo around each device
+                const halo = new THREE.Mesh(
+                    new THREE.RingGeometry(0.65, 0.82, 24),
+                    new THREE.MeshBasicMaterial({ color: layerColor, side: THREE.DoubleSide, transparent: true, opacity: 0.45 })
+                );
+                halo.rotation.x = Math.PI / 2;
+                halo.position.y = -0.25;
+                group.add(halo);
+
+                scene.add(group);
+                deviceMeshes[dev.id] = group;
+
+                // Create Floating HTML Label
+                const label = document.createElement('div');
+                label.className = 'node-label';
+                label.id = `label-${dev.id}`;
+                const hexStr = '#' + layerColor.toString(16).padStart(6, '0');
+                label.innerHTML = `<span class="dot" style="background:${hexStr}; box-shadow: 0 0 6px ${hexStr}"></span><span>${dev.shortLabel}</span>`;
+                label.onclick = (e) => {
+                    e.stopPropagation();
+                    selectDevice(dev.id);
+                };
+                labelsContainer.appendChild(label);
+                labelElements[dev.id] = label;
+            });
+        }
+
+        // ============================================================================
+        // 5. NETWORK CONNECTION LINES & LIVE DATA PACKETS
+        // ============================================================================
+        function buildNetworkLinksAndPackets() {
+            NETWORK_LINKS.forEach((link, idx) => {
+                const fromDev = DEVICES[link.from];
+                const toDev = DEVICES[link.to];
+                const startVec = new THREE.Vector3(...fromDev.pos);
+                const endVec = new THREE.Vector3(...toDev.pos);
+
+                // Create arched quadratic bezier path for wireless, straighter path for PoE
+                const midVec = startVec.clone().lerp(endVec, 0.5);
+                midVec.y += link.layer === 'poe' ? 0.35 : 1.35;
+
+                const curve = new THREE.QuadraticBezierCurve3(startVec, midVec, endVec);
+                const points = curve.getPoints(36);
+                const lineGeo = new THREE.BufferGeometry().setFromPoints(points);
+
+                const color = LAYER_COLORS[link.layer];
+                const lineMat = new THREE.LineBasicMaterial({
+                    color: color,
+                    transparent: true,
+                    opacity: link.layer === 'poe' ? 0.75 : 0.42
+                });
+
+                const lineMesh = new THREE.Line(lineGeo, lineMat);
+                layerGroups[link.layer].add(lineMesh);
+
+                // Create 2 animated glowing packets per link
+                for (let p = 0; p < 2; p++) {
+                    const pktGeo = new THREE.SphereGeometry(0.14, 12, 12);
+                    const pktMat = new THREE.MeshBasicMaterial({ color: color });
+                    const pktMesh = new THREE.Mesh(pktGeo, pktMat);
+                    layerGroups[link.layer].add(pktMesh);
+
+                    activePackets.push({
+                        mesh: pktMesh,
+                        curve: curve,
+                        layer: link.layer,
+                        cloudDependent: link.cloudDependent,
+                        progress: (p * 0.5 + idx * 0.13) % 1,
+                        speed: link.layer === 'wifi5' ? 0.0085 : (link.layer === 'poe' ? 0.007 : 0.0045)
+                    });
+                }
+            });
+        }
+
+        // ============================================================================
+        // 6. INTERACTIVE SCENARIOS & CONTROLS
+        // ============================================================================
+        function toggleLayer(layerKey, isVisible) {
+            layerVisibility[layerKey] = isVisible;
+            layerGroups[layerKey].visible = isVisible;
+
+            // Update floating labels visibility
+            Object.values(DEVICES).forEach(dev => {
+                if (dev.layer === layerKey && dev.id !== 'router' && dev.id !== 'ap') {
+                    labelElements[dev.id].style.display = isVisible ? 'flex' : 'none';
+                }
+            });
+
+            logEvent(`[FILTER] Layer '${layerKey.toUpperCase()}' visibility set to ${isVisible ? 'ON' : 'OFF'}.`, 'text-slate-300');
+        }
+
+        // SCENARIO 1: Local Thread/Zigbee Door Sensor -> Smart Light Automation
+        function triggerDoorAutomation() {
+            bedroomLightOn = !bedroomLightOn;
+            targetDoorAngle = bedroomLightOn ? 0.95 : 0.0;
+
+            // Spawn fast local purple burst from Door Sensor -> Hub -> Bedroom Smart Light
+            const sensorPos = new THREE.Vector3(...DEVICES.doorsensor.pos);
+            const hubPos = new THREE.Vector3(...DEVICES.hub.pos);
+            const lightPos = new THREE.Vector3(...DEVICES.smartlight.pos);
+
+            spawnSpecialPacket(sensorPos, hubPos, 0xe879f9, 0.032, () => {
+                spawnSpecialPacket(hubPos, lightPos, 0xe879f9, 0.032, () => {
+                    // Toggle 3D Bedroom Light glow
+                    if (bedroomLightOn) {
+                        bedroomPointLight.intensity = 2.4;
+                        bedroomLampBulbMesh.material.color.setHex(0xfef08a);
+                        bedroomLampBulbMesh.material.emissive.setHex(0xfacc15);
+                        bedroomLampBulbMesh.material.emissiveIntensity = 1.4;
+                    } else {
+                        bedroomPointLight.intensity = 0.15;
+                        bedroomLampBulbMesh.material.color.setHex(0xe879f9);
+                        bedroomLampBulbMesh.material.emissive.setHex(0xe879f9);
+                        bedroomLampBulbMesh.material.emissiveIntensity = 0.5;
+                    }
+                });
+            });
+
+            selectDevice('doorsensor');
+            const statusText = bedroomLightOn ? 'OPENED -> Smart Light ON' : 'CLOSED -> Smart Light DIMMED';
+            showScenarioToast('⚡', `Thread Local Mesh: Bedroom Door ${statusText} (8ms, Zero Cloud!)`);
+            logEvent(`[MESH] Door Sensor triggered local Thread automation (${statusText}) in 8ms.`, 'text-fuchsia-400');
+        }
+
+        // SCENARIO 2: Compromised Smart Fridge IoT Hack Attempt -> Blocked by VLAN Firewall
+        function triggerHackSimulation() {
+            const fridgePos = new THREE.Vector3(...DEVICES.fridge.pos);
+            const routerPos = new THREE.Vector3(...DEVICES.router.pos);
+
+            selectDevice('fridge');
+            showScenarioToast('🛡️', 'ALERT: Compromised Smart Fridge (VLAN 20) attempting lateral connection to Laptop (VLAN 10)...');
+            logEvent('[IDS ALERT] Unsolicited TCP SYN from 192.168.20.45 (Fridge) -> 192.168.10.12 (Laptop).', 'text-rose-400');
+
+            // Launch bright red malicious packet from Fridge toward Router Firewall
+            spawnSpecialPacket(fridgePos, routerPos, 0xef4444, 0.018, () => {
+                // Flash Firewall Shield Red & Drop Packet!
+                if (firewallShieldMesh) {
+                    firewallShieldMesh.material.color.setHex(0xef4444);
+                    firewallShieldMesh.material.opacity = 0.95;
+                    firewallShieldMesh.scale.set(1.45, 1.45, 1.45);
+                    setTimeout(() => {
+                        firewallShieldMesh.material.color.setHex(0x22d3ee);
+                        firewallShieldMesh.material.opacity = 0.35;
+                        firewallShieldMesh.scale.set(1, 1, 1);
+                    }, 1200);
+                }
+                showScenarioToast('✅', 'FIREWALL BLOCKED: Inter-VLAN rule dropped packet at Router! Personal Laptop is safe.');
+                logEvent('[FIREWALL] BLOCKED VLAN 20 -> VLAN 10 packet. Personal Laptop protected.', 'text-emerald-400');
+            });
+        }
+
+        // SCENARIO 3: Toggle ISP WAN Outage
+        function toggleWanOutage() {
+            wanOnline = !wanOnline;
+            const badge = document.getElementById('wan-badge');
+            const btnTitle = document.getElementById('wan-btn-title');
+            const btnState = document.getElementById('wan-btn-state');
+            const tpStat = document.getElementById('stat-throughput');
+
+            if (!wanOnline) {
+                badge.textContent = 'WAN: OFFLINE (ISP OUTAGE)';
+                badge.className = 'text-[10px] mono uppercase px-2 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/40 alert-pulse';
+                btnTitle.innerHTML = '<span>🔌</span> Restore ISP Internet Connection';
+                btnState.textContent = 'Restore WAN';
+                tpStat.textContent = '118 Mbps (Local Only)';
+                if (apRingMesh) apRingMesh.material.color.setHex(0xf59e0b);
+
+                showScenarioToast('🌐', 'ISP Internet Disconnected! Notice Thread/Zigbee Mesh & PoE CCTV keep working locally.');
+                logEvent('[WAN] ISP connection lost! Cloud Wi-Fi paused; Local Thread Mesh & PoE NVR active.', 'text-amber-400');
+            } else {
+                badge.textContent = 'WAN: ONLINE';
+                badge.className = 'text-[10px] mono uppercase px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30';
+                btnTitle.innerHTML = '<span>🌐</span> Simulate ISP Internet Outage';
+                btnState.textContent = 'Cut WAN';
+                tpStat.textContent = '842 Mbps';
+                if (apRingMesh) apRingMesh.material.color.setHex(0x22d3ee);
+
+                showScenarioToast('✅', 'ISP Fiber WAN Restored! Cloud streaming & 2.4GHz IoT telemetry back online.');
+                logEvent('[WAN] Fiber WAN restored. All VLANs have internet gateway access.', 'text-emerald-400');
+            }
+        }
+
+        function spawnSpecialPacket(startVec, endVec, colorHex, speed, onComplete) {
+            const mid = startVec.clone().lerp(endVec, 0.5);
+            mid.y += 1.6;
+            const curve = new THREE.QuadraticBezierCurve3(startVec, mid, endVec);
+
+            const mesh = new THREE.Mesh(
+                new THREE.SphereGeometry(0.28, 16, 16),
+                new THREE.MeshBasicMaterial({ color: colorHex })
+            );
+            scene.add(mesh);
+
+            specialBursts.push({
+                mesh,
+                curve,
+                progress: 0,
+                speed,
+                onComplete
+            });
+        }
+
+        // ============================================================================
+        // 7. NODE INSPECTION & CAMERA PRESETS
+        // ============================================================================
+        function selectDevice(deviceId) {
+            const dev = DEVICES[deviceId];
+            if (!dev) return;
+            selectedDeviceId = deviceId;
+
+            // Highlight floating HTML label
+            Object.keys(labelElements).forEach(id => {
+                labelElements[id].classList.toggle('selected', id === deviceId);
+            });
+
+            // Update Right Inspector Panel
+            const colorHex = '#' + LAYER_COLORS[dev.layer].toString(16).padStart(6, '0');
+            const dot = document.getElementById('insp-dot');
+            dot.style.backgroundColor = colorHex;
+            dot.style.boxShadow = `0 0 10px ${colorHex}`;
+
+            document.getElementById('insp-name').textContent = dev.name;
+            document.getElementById('insp-vlan').textContent = dev.vlan;
+            document.getElementById('insp-ip').textContent = dev.ip;
+            document.getElementById('insp-proto').textContent = dev.proto;
+            document.getElementById('insp-speed').textContent = dev.speed;
+            document.getElementById('insp-sec').textContent = dev.sec;
+            document.getElementById('insp-desc').textContent = dev.desc;
+            document.getElementById('insp-room').textContent = dev.room;
+        }
+
+        function setCameraView(preset) {
+            const presets = {
+                overview: { pos: [16, 15, 20], target: [0, 1.5, 0.5] },
+                rack:     { pos: [0.5, 6.2, 6.2], target: [-0.4, 2.8, -1.2] },
+                living:   { pos: [-11, 8.5, 5.5], target: [-5.5, 1.8, -3.2] },
+                iot:      { pos: [12, 8.5, 4.5], target: [5.0, 1.8, -2.5] },
+                bedroom:  { pos: [-11, 8.5, 12.5], target: [-4.5, 1.8, 3.8] },
+                security: { pos: [9.5, 6.8, 14.5], target: [3.8, 2.5, 6.2] }
+            };
+            const p = presets[preset] || presets.overview;
+            cameraTransition = {
+                startPos: camera.position.clone(),
+                endPos: new THREE.Vector3(...p.pos),
+                startTarget: controls.target.clone(),
+                endTarget: new THREE.Vector3(...p.target),
+                progress: 0
+            };
+        }
+
+        function onCanvasPointerDown(event) {
+            const rect = renderer.domElement.getBoundingClientRect();
+            mouse.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+            mouse.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+
+            raycaster.setFromCamera(mouse, camera);
+            const intersects = raycaster.intersectObjects(clickableMeshes, true);
+            if (intersects.length > 0) {
+                const hit = intersects[0].object;
+                const devId = hit.userData.deviceId || (hit.parent && hit.parent.userData.deviceId);
+                if (devId) {
+                    selectDevice(devId);
+                }
+            }
+        }
+
+        function showScenarioToast(icon, text) {
+            const toast = document.getElementById('scenario-toast');
+            document.getElementById('scenario-toast-icon').textContent = icon;
+            document.getElementById('scenario-toast-text').textContent = text;
+            toast.style.opacity = '1';
+            clearTimeout(window._toastTimer);
+            window._toastTimer = setTimeout(() => {
+                toast.style.opacity = '0';
+            }, 4800);
+        }
+
+        function logEvent(msg, colorClass = 'text-slate-300') {
+            const log = document.getElementById('event-log');
+            const entry = document.createElement('div');
+            entry.className = colorClass;
+            entry.textContent = msg;
+            log.appendChild(entry);
+            log.scrollTop = log.scrollHeight;
+        }
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        // ============================================================================
+        // 8. MAIN ANIMATION LOOP
+        // ============================================================================
+        function updateFloatingLabels() {
+            const halfW = window.innerWidth / 2;
+            const halfH = window.innerHeight / 2;
+
+            Object.values(DEVICES).forEach(dev => {
+                const label = labelElements[dev.id];
+                if (!label) return;
+
+                const worldPos = new THREE.Vector3(...dev.pos);
+                worldPos.y += 0.95; // Float slightly above the 3D device
+                worldPos.project(camera);
+
+                if (worldPos.z > 1) {
+                    label.style.opacity = '0';
+                    return;
+                }
+
+                const x = (worldPos.x * halfW) + halfW;
+                const y = -(worldPos.y * halfH) + halfH;
+                label.style.left = `${x}px`;
+                label.style.top = `${y}px`;
+                label.style.opacity = '1';
+            });
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+
+            // Smooth camera preset transitions
+            if (cameraTransition) {
+                cameraTransition.progress += 0.04;
+                const t = Math.min(cameraTransition.progress, 1);
+                const ease = 1 - Math.pow(1 - t, 3);
+                camera.position.lerpVectors(cameraTransition.startPos, cameraTransition.endPos, ease);
+                controls.target.lerpVectors(cameraTransition.startTarget, cameraTransition.endTarget, ease);
+                if (t >= 1) cameraTransition = null;
+            }
+
+            controls.update();
+
+            // Animate Bedroom Door Hinge
+            if (doorPivotGroup) {
+                doorOpenAngle += (targetDoorAngle - doorOpenAngle) * 0.1;
+                doorPivotGroup.rotation.y = doorOpenAngle;
+            }
+
+            // Animate regular network traffic packets
+            activePackets.forEach(pkt => {
+                if (!wanOnline && pkt.cloudDependent) {
+                    pkt.mesh.visible = false;
+                    return;
+                }
+                pkt.mesh.visible = true;
+                pkt.progress = (pkt.progress + pkt.speed) % 1;
+                const pos = pkt.curve.getPointAt(pkt.progress);
+                pkt.mesh.position.copy(pos);
+            });
+
+            // Animate special scenario burst packets (Door trigger / Hack attempt)
+            for (let i = specialBursts.length - 1; i >= 0; i--) {
+                const b = specialBursts[i];
+                b.progress += b.speed;
+                if (b.progress >= 1) {
+                    scene.remove(b.mesh);
+                    if (b.onComplete) b.onComplete();
+                    specialBursts.splice(i, 1);
+                } else {
+                    b.mesh.position.copy(b.curve.getPointAt(b.progress));
+                }
+            }
+
+            // Gently pulse selected device
+            if (selectedDeviceId && deviceMeshes[selectedDeviceId]) {
+                const t = performance.now() * 0.004;
+                const s = 1 + Math.sin(t) * 0.04;
+                deviceMeshes[selectedDeviceId].scale.set(s, s, s);
+            }
+
+            updateFloatingLabels();
+            renderer.render(scene, camera);
+        }
+
+        window.onload = function () {
+            initThreeScene();
+            animate();
+        };
+    </script>
+</body>
+</html>
